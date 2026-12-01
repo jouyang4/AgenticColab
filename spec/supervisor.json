@@ -15,7 +15,7 @@
     "success gated on exit status with `pipefail`",
     "verification reads changed state, never a filtered log",
     "`colab new` output never suppressed",
-    "explicit stop PLUS `colab usage` showing 0 assignments"
+    "explicit stop PLUS `colab usage` showing 0 assignments (poll it: the meter can lag the stop by minutes)"
   ],
   "sections": [
     {
@@ -34,10 +34,11 @@
       "title": "Never hold one long exec open: detach and poll",
       "points": [
         "Detach on the VM with `setsid` (or nohup + start_new_session) so the work is outside the CLI's process group, and poll with short bounded calls. A dropped poll then costs nothing.",
+        "Background ONLY the detached command: `cd /content && { setsid nohup job > f 2>&1 < /dev/null & }; echo $!`. Without the braces, `&` backgrounds the whole `cd && ...` list in a subshell that keeps the captured stdout pipe open until the job exits, so `subprocess.run(..., capture_output=True)` blocks for the entire job, the launch exec hangs, and later execs on that kernel come back empty (observed on CLI 0.7.5, T4). `$!` is then also the subshell, not the job. If a launch hangs like this, poll by `colab download` of the log file: it does not go through the kernel.",
         "If the work must stream instead, print a heartbeat every ~8 s. A job that emits nothing for minutes is the one whose websocket drops."
       ],
       "code": [
-        {"lang": "bash", "body": "LAUNCH=$(cat <<'PY'\nimport subprocess\ncmd = (\"cd /content && setsid nohup python3 job.py \"\n       \"> /content/job.out 2>&1 < /dev/null & echo $!\")\np = subprocess.run([\"bash\",\"-lc\",cmd], capture_output=True, text=True)\nprint(\"PID\", p.stdout.strip())\nPY\n)\nprintf '%s\\n' \"$LAUNCH\" | cc 120 exec -s \"$SESS\"\n\nfor i in $(seq 1 500); do\n  sleep 30\n  P=$(printf '%s\\n' \"import os;p='/content/job.out';print(open(p).read()[-600:] if os.path.exists(p) else 'NOFILE')\" \\\n        | cc 90 exec -s \"$SESS\")\n  grep -q JOB_COMPLETE <<<\"$P\" && break\ndone"}
+        {"lang": "bash", "body": "LAUNCH=$(cat <<'PY'\nimport subprocess\ncmd = (\"cd /content && { setsid nohup python3 job.py \"\n       \"> /content/job.out 2>&1 < /dev/null & }; echo $!\")\np = subprocess.run([\"bash\",\"-lc\",cmd], capture_output=True, text=True)\nprint(\"PID\", p.stdout.strip())\nPY\n)\nprintf '%s\\n' \"$LAUNCH\" | cc 120 exec -s \"$SESS\"\n\nfor i in $(seq 1 500); do\n  sleep 30\n  P=$(printf '%s\\n' \"import os;p='/content/job.out';print(open(p).read()[-600:] if os.path.exists(p) else 'NOFILE')\" \\\n        | cc 90 exec -s \"$SESS\")\n  grep -q JOB_COMPLETE <<<\"$P\" && break\ndone"}
       ]
     },
     {
@@ -57,7 +58,7 @@
       "code": [
         {"lang": "bash", "body": "if [[ -z \"$P\" ]]; then\n  ALIVE=0\n  for _ in 1 2 3; do\n    cc 90 sessions 2>/dev/null | grep -q \"$SESS\" && { ALIVE=1; break; }\n    sleep 5\n  done\n  (( ALIVE )) && continue      # keep polling; the run continues\n  # only now consider re-bootstrapping\nfi\n\nif grep -qE 'Usage: colab|unexpected extra argument|No such option' <<<\"$P\"; then\n  echo \"invocation bug, not a network event\"; break\nfi"},
         {"lang": "bash", "body": "colab upload -s \"$SESS\" ./launch.sh /content/launch.sh\necho 'import subprocess;print(subprocess.run([\"bash\",\"/content/launch.sh\"],capture_output=True,text=True).stdout)' \\\n  | colab exec -s \"$SESS\""},
-        {"label": "launch guard: PID file, not pgrep", "lang": "python", "body": "import os, subprocess\n\nPID = \"/content/job.pid\"\nalive = False\nif os.path.exists(PID):\n    try:\n        os.kill(int(open(PID).read().strip()), 0)    # signal 0 = existence check\n        alive = True\n    except Exception:\n        alive = False\n\nif alive:\n    print(\"ALREADY_RUNNING\")\nelif os.path.exists(\"/content/out/result.json\"):\n    print(\"ALREADY_DONE\")\nelse:\n    cmd = (\"cd /content && setsid nohup python3 job.py > /content/job.out 2>&1 < /dev/null & \"\n           \"echo $! > /content/job.pid; cat /content/job.pid\")\n    p = subprocess.run([\"bash\", \"-lc\", cmd], capture_output=True, text=True)\n    print(\"LAUNCHED\", p.stdout.strip())"},
+        {"label": "launch guard: PID file, not pgrep", "lang": "python", "body": "import os, subprocess\n\nPID = \"/content/job.pid\"\nalive = False\nif os.path.exists(PID):\n    try:\n        os.kill(int(open(PID).read().strip()), 0)    # signal 0 = existence check\n        alive = True\n    except Exception:\n        alive = False\n\nif alive:\n    print(\"ALREADY_RUNNING\")\nelif os.path.exists(\"/content/out/result.json\"):\n    print(\"ALREADY_DONE\")\nelse:\n    cmd = (\"cd /content && { setsid nohup python3 job.py > /content/job.out 2>&1 < /dev/null & }; \"\n           \"echo $! > /content/job.pid; cat /content/job.pid\")\n    p = subprocess.run([\"bash\", \"-lc\", cmd], capture_output=True, text=True)\n    print(\"LAUNCHED\", p.stdout.strip())"},
         {"label": "smallest poll", "lang": "python", "body": "import os\nprint(\"DONE\" if os.path.exists(\"/content/agc_result.json\") else \"RUN\")"}
       ],
       "note": "A `pgrep -f` guard cannot work for a LAUNCH: the pattern necessarily appears in the launching command line, so even the bracketed-regex trick self-matches and reports ALREADY_RUNNING forever while nothing starts. A PID file plus a result-file check has three unambiguous states: running, already finished, not started."

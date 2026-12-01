@@ -98,9 +98,9 @@ cc 240 upload -s "$SESS" "$PROBE" /content/probe.py >>"$LOG" 2>&1 \
 # detached launch: never hold a multi-minute exec open
 LAUNCH=$(cat <<PYEOF
 import subprocess
-cmd = ("cd /content && AGC_ACCEL='$LABEL' AGC_BENCH='$BENCH' "
+cmd = ("cd /content && { AGC_ACCEL='$LABEL' AGC_BENCH='$BENCH' "
        "AGC_CPU_SCALING='$CPU_SCALING' AGC_OUT=/content/agc_probe.json "
-       "setsid nohup python3 probe.py > /content/probe.out 2>&1 < /dev/null & echo \$!")
+       "setsid nohup python3 probe.py > /content/probe.out 2>&1 < /dev/null & }; echo \$!")
 p = subprocess.run(["bash", "-lc", cmd], capture_output=True, text=True)
 print("LAUNCHED", p.stdout.strip(), p.stderr.strip()[:200])
 PYEOF

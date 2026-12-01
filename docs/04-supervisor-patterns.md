@@ -20,7 +20,7 @@ A job runs for hours on a machine that can be reclaimed, over a control channel 
 - [ ] success gated on exit status with `pipefail`
 - [ ] verification reads changed state, never a filtered log
 - [ ] `colab new` output never suppressed
-- [ ] explicit stop PLUS `colab usage` showing 0 assignments
+- [ ] explicit stop PLUS `colab usage` showing 0 assignments (poll it: the meter can lag the stop by minutes)
 
 ## 1. Wrap every CLI call in an external timeout
 
@@ -38,13 +38,14 @@ cc 1200 download -s "$SESS" /content/big_ckpt.tgz ./ckpt.tgz
 ## 2. Never hold one long exec open: detach and poll
 
 - Detach on the VM with `setsid` (or nohup + start_new_session) so the work is outside the CLI's process group, and poll with short bounded calls. A dropped poll then costs nothing.
+- Background ONLY the detached command: `cd /content && { setsid nohup job > f 2>&1 < /dev/null & }; echo $!`. Without the braces, `&` backgrounds the whole `cd && ...` list in a subshell that keeps the captured stdout pipe open until the job exits, so `subprocess.run(..., capture_output=True)` blocks for the entire job, the launch exec hangs, and later execs on that kernel come back empty (observed on CLI 0.7.5, T4). `$!` is then also the subshell, not the job. If a launch hangs like this, poll by `colab download` of the log file: it does not go through the kernel.
 - If the work must stream instead, print a heartbeat every ~8 s. A job that emits nothing for minutes is the one whose websocket drops.
 
 ```bash
 LAUNCH=$(cat <<'PY'
 import subprocess
-cmd = ("cd /content && setsid nohup python3 job.py "
-       "> /content/job.out 2>&1 < /dev/null & echo $!")
+cmd = ("cd /content && { setsid nohup python3 job.py "
+       "> /content/job.out 2>&1 < /dev/null & }; echo $!")
 p = subprocess.run(["bash","-lc",cmd], capture_output=True, text=True)
 print("PID", p.stdout.strip())
 PY
@@ -114,7 +115,7 @@ if alive:
 elif os.path.exists("/content/out/result.json"):
     print("ALREADY_DONE")
 else:
-    cmd = ("cd /content && setsid nohup python3 job.py > /content/job.out 2>&1 < /dev/null & "
+    cmd = ("cd /content && { setsid nohup python3 job.py > /content/job.out 2>&1 < /dev/null & }; "
            "echo $! > /content/job.pid; cat /content/job.pid")
     p = subprocess.run(["bash", "-lc", cmd], capture_output=True, text=True)
     print("LAUNCHED", p.stdout.strip())
