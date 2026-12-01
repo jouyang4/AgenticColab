@@ -155,7 +155,7 @@ launch_unit() {
   ccx 180 "
 import subprocess
 cmd = (\"if pgrep -f '[r]un[.]sh' >/dev/null; then echo ALREADY_RUNNING; else \"
-       \"cd /content/work && setsid nohup bash ./run.sh > /content/work/job.out 2>&1 < /dev/null & \"
+       \"cd /content/work && { setsid nohup bash ./run.sh > /content/work/job.out 2>&1 < /dev/null & }; \"
        \"echo LAUNCHED \$!; fi\")
 p = subprocess.run(['bash','-lc',cmd], capture_output=True, text=True)
 print(p.stdout.strip(), p.stderr.strip()[:200])

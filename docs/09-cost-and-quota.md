@@ -100,7 +100,8 @@ An allocated session burns its rate whether or not it computes.
 - **Stop at phase boundaries**, not at the end of the day.
 - An orphan is the worst case: it burns rate *and* holds a concurrency slot so your next
   allocation 412s. Finish every job with an explicit stop and a verification that `usage`
-  shows `0.00/hr` and `Active assignments: 0`.
+  shows `0.00/hr` and `Active assignments: 0`. Poll that check: the meter can lag the stop
+  by minutes -> [03 §9](03-session-lifecycle.md).
 
 ## 8. Quota is five separate limits
 

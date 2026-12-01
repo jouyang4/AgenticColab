@@ -216,8 +216,14 @@ state.client.get_consumption_user_info()
 
 ```bash
 colab stop -s "$SESS"
-sleep 8
-colab usage          # expect 0.00/hr, 0 active assignments
+for i in $(seq 1 20); do               # bounded: up to ~10 min
+  sleep 30
+  colab usage | grep -q 'Active assignments: 0' && { echo RELEASED; break; }
+done
 ```
 
-A nonzero rate after everything is believed stopped indicates an orphan.
+The usage meter lags the stop. On CLI 0.7.5 (T4) it kept reporting `1.24/hr` and
+`Active assignments: 1` for ~2-5 min after a successful `stop`, while
+`state.client.list_assignments()` was already empty. Cross-check with
+`list_assignments()`; a nonzero rate that persists past the polling window, or an
+assignment still listed there, indicates an orphan.
